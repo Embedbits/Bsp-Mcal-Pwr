@@ -14,7 +14,12 @@ This README is the landing page and the **specification of the interface** (mast
 own README with everything that is specific to the family: the instances of the device, their settings and the status of
 the implementation.
 
-> **Status: design.** No implementation exists yet, the interface below is a proposal. Stories and branches follow.
+> **Status: STM32C0 implemented (version 1.0.0)** on the branch `Dev/STM32C0` (derived from `Releases/STM32H5`), the registers
+> are accessed only by the private `Pwr_Reg.c/h`. Verified: unit tests (Unity + CMock + RegMem, 38 test cases) on all 12 STM32C0
+> configurations (C011x4/x6, C031x4/x6, C051x6/x8, C071x8/xB, C091xB/xC, C092xB/xC) and a compilation of the module for the six
+> device lines. The integration tests are compiled and linked only, they have not been run on a board (no STM32C0 board
+> available). The interface below is implemented for STM32C0 as described in the section "STM32C0 implementation" at the end of
+> the families section; the examples of the section "Usage" use functions the STM32C0 does not have (voltage scale, backup access).
 
 ---
 
@@ -86,7 +91,8 @@ master.
 
 | Family | Branch | Power controller | Status |
 |---|---|---|---|
-| STM32H5 | `Dev/STM32H5` | `PWR`: voltage scales `VOS0` ... `VOS3`, LDO and (on STM32H563 / H573) SMPS, Sleep, Stop, Standby, wake-up pins `WKUP1` ... `WKUP8`, PVD, AVD, `VDDUSB` and `VDDIO2`, `VBAT` charging, TrustZone and privilege protection | planned (first) |
+| STM32H5 | `Dev/STM32H5` | `PWR`: voltage scales `VOS0` ... `VOS3`, LDO and (on STM32H563 / H573) SMPS, Sleep, Stop, Standby, wake-up pins `WKUP1` ... `WKUP8`, PVD, AVD, `VDDUSB` and `VDDIO2`, `VBAT` charging, TrustZone and privilege protection | implemented, unit tests on 12 lines, integration tests run on NUCLEO-H563ZI, NUCLEO-H503RB and NUCLEO-H533RE |
+| STM32C0 | `Dev/STM32C0` | `PWR`: Sleep, Stop, Standby, Shutdown, wake-up pins `WKUP1` ... `WKUP6` (per line), pulls of the pins in Standby / Shutdown, backup registers `BKP0R` ... `BKP3R`, `VDDIO2` monitor (STM32C071), bus clock `PWREN` | implemented (1.0.0), unit tests on 12 configurations, integration tests not run (no board) |
 | STM32U5 | `Dev/STM32U5` | `PWR` with the Stop modes 0 ... 3, SMPS, wake-up pins, retention options of the SRAMs | planned |
 | STM32U3 | `Dev/STM32U3` | `PWR` | planned |
 | STM32G4, STM32L4 | `Dev/STM32G4`, `Dev/STM32L4` | `PWR` with the low-power modes Sleep, Low-power run / sleep, Stop 0 / 1 / 2, Standby, Shutdown, wake-up pins `WKUP1` ... `WKUP5`, PVD | planned |
@@ -96,6 +102,62 @@ master.
 A function without a meaning in a family stays in the interface, returns `PWR_REQUEST_ERROR` and suppresses the unused
 parameters (for example the Shutdown mode on a family without it, the SMPS on a device with the LDO only, a Stop
 sub-mode or a retention option the device does not have).
+
+### STM32C0 implementation
+
+The PWR of the STM32C0 (RM0490 chapter 5) is a small block: the low-power modes, the wake-up pins, the pulls of the pins in Standby,
+four backup registers and (STM32C071 only) the `VDDIO2` monitor. A difference from the common proposal is marked as *deviation*.
+
+- **Bus clock (Rcc).** The PWR registers are clocked by RCC `PWREN`. `Rcc_Init` enables it at the start, `Pwr_Init` requests it again
+  (`Rcc_Set_PeriphActive( RCC_PERIPH_PWR )`) before the first write and the module never disables it, so the functions that work
+  without `Pwr_Init` (wake-up flags, backup registers) can be used right after a restart.
+- **Initialization.** `Pwr_Init` checks the whole configuration before the first write, then writes the flash power-down of Stop mode
+  (`FPD_STOP`) and arms the wake-up pins of the configuration; every write is verified by a read-back, on a mismatch the module is
+  deinitialized and an error is returned. `Pwr_Get_DefaultConfig` returns the current hardware state (`FPD_STOP`, the armed pins and their
+  polarity). Without `Pwr_Init` only `Pwr_Get_ModuleVersion`, `Pwr_Get_DefaultConfig`, `Pwr_Get_WakeUpSource`, `Pwr_Get_StandbyFlag`,
+  `Pwr_Set_WakeUpFlagClear`, `Pwr_Set_BackupRegister` and `Pwr_Get_BackupRegister` work.
+- **Low-power modes.** Sleep (`WFI` or `WFE`), Stop (`PWR_STOP_0`, `LPMS` = 000, the only Stop mode of the STM32C0), Standby (`LPMS` = 011)
+  and Shutdown (`LPMS` = 1xx) use the deep sleep and the wait instructions of the Scb component. The mode selection is written and
+  verified before the `PreEnterCallback` is called, a selection that does not stay leaves the MCU running and returns an error.
+  `Pwr_Set_StandbyEnter` clears the Standby flag before the entry. `Pwr_Set_StandbyEnter` and `Pwr_Set_ShutdownEnter` return (with
+  `PWR_REQUEST_ERROR`) only when the hardware refused the entry because a wake-up flag is pending; the selection is set back to Stop mode
+  and the `PostExitCallback` is called. After the exit from Stop and Standby the hardware runs the system from `HSISYS` (the clocks are
+  restored by the application with the Rcc module).
+- **Stop mode on STM32C011 / C031 (device errata).** ES0569 / ES0568 Rev 4 2.2.4 "A non-zero HSIDIV[2:0] upon Stop entry may lead to a
+  deadlock" (the device may not wake up): `Pwr_Set_StopEnter` reads the `HSISYS` divider (`Rcc_Get_OscDiv( RCC_OSC_HSI, ... )`) and returns
+  `PWR_REQUEST_ERROR` without the entry while it is not 1 (the module does not change the clocks). The application sets the divider 1 with
+  `Rcc_Set_OscDiv` before the entry and its own divider after the wake-up. Two more Stop errata of these lines are left to the
+  application: 2.2.1 "HSI48 clock fails to stop upon entering Stop mode" (with LSI or LSE as the system clock HSI48 keeps running and
+  raises the consumption; workaround: switch HSI48 off before the entry) and 2.2.3 "Missed wakeup event coinciding with Stop entry" (a
+  wake-up event at the entry or one cycle before it may be missed, the device stays in Stop mode until the next wake-up event). The errata
+  sheets of STM32C051 / C071 / C091 / C092 (ES0624, ES0618, ES0625) have no PWR erratum.
+- **Wake-up pins.** `PWR_WAKEUP_PIN_1` ... `PWR_WAKEUP_PIN_6` are `WKUP1` PA0, `WKUP2` PA4 or PC13 (depends on the package), `WKUP3` PB6,
+  `WKUP4` PA2, `WKUP5` PC5 (STM32C071, C091, C092 only) and `WKUP6` PB5 (not on STM32C011, which has no PB5; source: CubeMX database of the
+  lines). The module writes the polarity (`PWR_CR4.WPx`) and the enable (`PWR_CR3.EWUPx`), it does not configure the GPIO of the pin.
+  The wake-up source mask holds the wake-up flags of the pins and the Standby flag (`SBF`).
+- **Pulls in Standby and Shutdown (*deviation*, added functions).** The `Pull` of `pwr_WakeUpPinConfig_t` accepts `PWR_PULL_NONE` only,
+  because the pin of `WKUP2` depends on the package. Instead `Pwr_Set_StandbyPull( gpioPort, gpioPin, pull )` writes the pull of any pin
+  that has a pull bit on the line (`PWR_PUCRx` / `PWR_PDCRx`, ports A, B, C, D, F; the pin masks are generated from the CMSIS header, port D
+  does not exist on STM32C011) and `Pwr_Set_StandbyPullApply` sets or clears `PWR_CR3.APC`. While `APC` is set the pulls act on the pins at
+  once, in Run mode as well as in Standby and Shutdown, so a pull shall not oppose the GPIO pull of the same pin (RM0490); the setting
+  is kept after the exit from Standby and lost after the exit from Shutdown. Both functions need `Pwr_Init`.
+- **Backup registers (*deviation*, added functions).** `Pwr_Set_BackupRegister` / `Pwr_Get_BackupRegister` access `PWR_BKP0R` ...
+  `PWR_BKP3R` (`PWR_BACKUP_REG_0` ... `PWR_BACKUP_REG_3`). Only the bits 15:0 exist: a value above 0xFFFF is refused before the write, the
+  write is verified by a read-back. The registers keep their content in Standby mode and over the PWR reset (`RCC_APBRSTR1.PWRRST`).
+- **VDDIO2 monitor (STM32C071).** `Pwr_Set_Io2SupplyActive` enables the monitor (`PWR_CR2.PVM_VDDIO2` = 01): the `VDDIO2` I/Os leave the
+  isolation and follow the `VDDIO2` level. `Pwr_Get_SupplyState( PWR_SUPPLY_IO2, ... )` reports `PVMO_VDDIO2` (set = below 1.2 V = not valid)
+  and needs the monitor. The changes are reported to the `SupplyCallback` from the interrupt of the EXTI line 34 (both edges, when
+  `SupplyIsr` is active; `Pwr_Set_IrqPriority` / `Pwr_Get_IrqPriority`, default priority 3) or from `Pwr_Task`. `Pwr_Deinit` disables the
+  interrupt and the EXTI line but keeps the monitor (disabling it would isolate the `VDDIO2` I/Os). On the other lines `PWR_SUPPLY_CNT` is 0
+  and these functions return `PWR_REQUEST_ERROR`.
+- **Functions without hardware (*deviation*).** The STM32C0 has no voltage scaling, no regulator selection, no SRAM or I/O retention, no PVD /
+  AVD, no backup domain protection, no `VBAT` and no USB supply bit. `Pwr_Set_VoltageScale`, `Pwr_Get_VoltageScale`, `Pwr_Set_RegulatorMode`,
+  `Pwr_Get_RegulatorMode`, `Pwr_Set_SramRetention`, `Pwr_Get_SramRetention`, `Pwr_Set_IoRetention`, the PVD / AVD functions,
+  `Pwr_Set_BackupMonitor`, `Pwr_Set_BackupAccessActive`, `Pwr_Set_BackupAccessInactive`, `Pwr_Set_VbatCharging`, `Pwr_Set_UsbSupplyActive` and
+  `Pwr_Set_UsbSupplyInactive` keep their signatures and always return `PWR_REQUEST_ERROR`; their lists keep only the count item. The Rtc
+  module needs no backup access on the STM32C0.
+- **Not implemented.** The flash power-down in Sleep mode (`PWR_CR1.FPD_SLP`) and the internal wake-up line (`PWR_CR3.EIWUL`, enabled after
+  the reset, `PWR_SR1.WUFI`): the module does not change them.
 
 ---
 
