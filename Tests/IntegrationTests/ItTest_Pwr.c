@@ -141,9 +141,10 @@ void It_Pwr_Set_VoltageScale_RaiseAndRestore_ReachesEveryScale( void )
 
     TEST_ASSERT_EQUAL( PWR_REQUEST_OK, Pwr_Get_VoltageScale( &startScale ) );
 
-    for( uint32_t scaleIdx = (uint32_t)startScale; PWR_VOLTAGE_SCALE_0 < scaleIdx; scaleIdx-- )
+    for( uint32_t scaleIdx = (uint32_t)PWR_VOLTAGE_SCALE_0; (uint32_t)startScale > scaleIdx; scaleIdx++ )
     {
-        const pwr_VoltageScale_t targetScale = (pwr_VoltageScale_t)( scaleIdx - 1u );
+        /* From the scale next to the applied one to the scale 0 */
+        const pwr_VoltageScale_t targetScale = (pwr_VoltageScale_t)( ( (uint32_t)startScale - 1u ) - scaleIdx );
 
         TEST_ASSERT_EQUAL( PWR_REQUEST_OK, Pwr_Set_VoltageScale( targetScale ) );
         TEST_ASSERT_EQUAL( PWR_REQUEST_OK, Pwr_Get_VoltageScale( &actualScale ) );

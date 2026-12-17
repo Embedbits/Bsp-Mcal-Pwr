@@ -286,13 +286,27 @@ static const pwr_SramInfo_t pwr_SramList[] =
 _Static_assert( (sizeof(pwr_SramList) / sizeof(pwr_SramInfo_t)) == PWR_SRAM_BACKUP,
                 "Pwr_Reg: pwr_SramList has incorrect size." );
 
+/** \brief PLS value of the PVD_IN pin and the highest ALS value */
+#define PWR_REG_PLS_PVD_IN              ( 7 )
+#define PWR_REG_ALS_MAX                 ( 3 )
+
 /* The level items are the values of the PLS / ALS fields */
-_Static_assert( PWR_PVD_LEVEL_PIN == 7, "Pwr_Reg: PWR_PVD_LEVEL_PIN is not the PLS value of the PVD_IN pin." );
-_Static_assert( PWR_AVD_LEVEL_3 == 3, "Pwr_Reg: PWR_AVD_LEVEL_3 is not the highest ALS value." );
+_Static_assert( PWR_PVD_LEVEL_PIN == PWR_REG_PLS_PVD_IN, "Pwr_Reg: PWR_PVD_LEVEL_PIN is not the PLS value of the PVD_IN pin." );
+_Static_assert( PWR_AVD_LEVEL_3 == PWR_REG_ALS_MAX, "Pwr_Reg: PWR_AVD_LEVEL_3 is not the highest ALS value." );
 
 /* The bits of the module wake-up source mask are the WUFx bits of PWR_WUSR */
 _Static_assert( PWR_WAKEUP_SOURCE_PIN_1 == PWR_WUSR_WUF1, "Pwr_Reg: wake-up source bit 1 is not WUF1." );
+_Static_assert( PWR_WAKEUP_SOURCE_PIN_2 == PWR_WUSR_WUF2, "Pwr_Reg: wake-up source bit 2 is not WUF2." );
+#if defined(PWR_LINE_HAS_WKUP_3)
+_Static_assert( PWR_WAKEUP_SOURCE_PIN_3 == PWR_WUSR_WUF3, "Pwr_Reg: wake-up source bit 3 is not WUF3." );
+#endif
+_Static_assert( PWR_WAKEUP_SOURCE_PIN_4 == PWR_WUSR_WUF4, "Pwr_Reg: wake-up source bit 4 is not WUF4." );
 _Static_assert( PWR_WAKEUP_SOURCE_PIN_5 == PWR_WUSR_WUF5, "Pwr_Reg: wake-up source bit 5 is not WUF5." );
+#if defined(PWR_LINE_HAS_WKUP_6_8)
+_Static_assert( PWR_WAKEUP_SOURCE_PIN_6 == PWR_WUSR_WUF6, "Pwr_Reg: wake-up source bit 6 is not WUF6." );
+_Static_assert( PWR_WAKEUP_SOURCE_PIN_7 == PWR_WUSR_WUF7, "Pwr_Reg: wake-up source bit 7 is not WUF7." );
+_Static_assert( PWR_WAKEUP_SOURCE_PIN_8 == PWR_WUSR_WUF8, "Pwr_Reg: wake-up source bit 8 is not WUF8." );
+#endif
 
 /* ========================= EXPORTED FUNCTIONS ============================= */
 
