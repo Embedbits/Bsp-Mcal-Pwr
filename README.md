@@ -14,7 +14,11 @@ This README is the landing page and the **specification of the interface** (mast
 own README with everything that is specific to the family: the instances of the device, their settings and the status of
 the implementation.
 
-> **Status: design.** No implementation exists yet, the interface below is a proposal. Stories and branches follow.
+> **Status: STM32H5 and STM32H7 implemented** (branches `Dev/STM32H5`, `Dev/STM32H7`). The unit tests (host, Unity +
+> CMock + RegMem) run on the 12 STM32H5 device lines and on 8 STM32H7 lines (also STM32H7R / STM32H7S), the integration
+> tests run on NUCLEO-H563ZI, NUCLEO-H503RB, NUCLEO-H533RE and NUCLEO-H755ZI-Q (the Stop and Standby modes are covered by
+> the unit tests only). The family specifics are in the sections "STM32H5 implementation" (end of the families section)
+> and "STM32H7 implementation" (chapter of its own).
 
 ---
 
@@ -86,16 +90,46 @@ master.
 
 | Family | Branch | Power controller | Status |
 |---|---|---|---|
-| STM32H5 | `Dev/STM32H5` | `PWR`: voltage scales `VOS0` ... `VOS3`, LDO and (on STM32H563 / H573) SMPS, Sleep, Stop, Standby, wake-up pins `WKUP1` ... `WKUP8`, PVD, AVD, `VDDUSB` and `VDDIO2`, `VBAT` charging, TrustZone and privilege protection | planned (first) |
+| STM32H5 | `Dev/STM32H5` | `PWR`: voltage scales `VOS0` ... `VOS3`, LDO and (on STM32H563 / H573) SMPS, Sleep, Stop, Standby, wake-up pins `WKUP1` ... `WKUP8`, PVD, AVD, `VDDUSB` and `VDDIO2`, `VBAT` charging, TrustZone and privilege protection | implemented, unit tests on 12 lines, integration tests run on NUCLEO-H563ZI, NUCLEO-H503RB and NUCLEO-H533RE |
 | STM32U5 | `Dev/STM32U5` | `PWR` with the Stop modes 0 ... 3, SMPS, wake-up pins, retention options of the SRAMs | planned |
 | STM32U3 | `Dev/STM32U3` | `PWR` | planned |
 | STM32G4, STM32L4 | `Dev/STM32G4`, `Dev/STM32L4` | `PWR` with the low-power modes Sleep, Low-power run / sleep, Stop 0 / 1 / 2, Standby, Shutdown, wake-up pins `WKUP1` ... `WKUP5`, PVD | planned |
-| STM32H7 | `Dev/STM32H7` | `PWR` with the supply configuration (LDO / SMPS), the voltage scales, the domains D1 / D2 / D3 and their modes | planned |
+| STM32H7 | `Dev/STM32H7` | `PWR` with the write-once supply configuration (LDO / SMPS / bypass), the voltage scales `VOS0` ... `VOS3` (STM32H7R / STM32H7S: two scales), Sleep, Stop (`SVOS3` / `SVOS4` / `SVOS5`), Standby of the domains, wake-up pins `WKUP1` ... `WKUP6`, PVD, AVD, `VDD33USB`, `VBAT` charging (see "STM32H7 implementation") | implemented, unit tests on 8 lines, integration tests run on NUCLEO-H755ZI-Q |
 | STM32F4, STM32F7 | `Dev/STM32F4`, `Dev/STM32F7` | `PWR` with the regulator voltage scale, over-drive (where the device has it), Sleep, Stop, Standby, `WKUP` pin(s), PVD | planned |
 
 A function without a meaning in a family stays in the interface, returns `PWR_REQUEST_ERROR` and suppresses the unused
 parameters (for example the Shutdown mode on a family without it, the SMPS on a device with the LDO only, a Stop
 sub-mode or a retention option the device does not have).
+
+### STM32H5 implementation
+
+- **Voltage scaling.** `PWR_VOLTAGE_SCALE_0` ... `PWR_VOLTAGE_SCALE_3` are `VOS0` ... `VOS3`. `Pwr_Set_VoltageScale` changes the scale one
+  scale at a time and waits (bounded) for `ACTVOS` and `ACTVOSRDY` (and `VOSRDY` when the performance is raised). The hardware resets the
+  scale to `VOS3` when the MCU leaves Stop mode, `Pwr_Set_StopEnter` restores the scale found at the entry before it calls the
+  `PostExitCallback`. `Pwr_Init` does not write the scale when it is already applied, `Pwr_Get_DefaultConfig` returns the current hardware
+  state. The Rcc module writes `VOS`, `DBP` and the `VDDUSB` supply bit through the LL driver until it is migrated: both modules can be used.
+- **Regulator.** The LDO or the SMPS (devices of the lines with `PWR_SCCR_SMPSEN`) is selected by the package, `Pwr_Set_RegulatorMode`
+  accepts them only when they match the package; `PWR_REGULATOR_BYPASS` (external VCORE) is written once after the power-on reset.
+- **Low-power modes.** Sleep, Stop (`PWR_STOP_0` / `PWR_STOP_1` / `PWR_STOP_2` = `SVOS3` / `SVOS4` / `SVOS5`) and Standby use the deep sleep
+  and the wait instructions of the Scb component. The STM32H5 has no Shutdown mode: `Pwr_Set_ShutdownEnter` returns `PWR_REQUEST_ERROR`.
+  `Pwr_Set_StandbyEnter` returns (with `PWR_REQUEST_ERROR`) only when the hardware refused the entry because a wake-up flag is pending.
+  The module does not link the Rcc module: the PWR has no clock enable bit.
+- **Wake-up.** `PWR_WAKEUP_PIN_1` ... `PWR_WAKEUP_PIN_8` are the fixed pins `WKUP1` ... `WKUP8` (STM32H503: `WKUP1` ... `WKUP5`, `WKUP3` has no pin on
+  STM32H523 / H533 / H543 / H553); the pin is set to analog mode without pull in the GPIO, the pull of the wake-up is in `PWR_WUCR`. The wake-up
+  source mask holds the wake-up flags of the pins and the Standby and Stop flags, the RTC and TAMP flags are read from the Rtc and Tamp modules.
+  `Pwr_Get_WakeUpSource`, `Pwr_Get_StandbyFlag`, `Pwr_Set_WakeUpFlagClear` and the backup access functions work without `Pwr_Init`.
+- **Retention.** The SRAM blocks of the device line (`PWR_SRAM_*`), the backup SRAM (backup regulator) and the I/O groups (`PWR_IO_GROUP_*`).
+- **Supervision.** The PVD and the AVD share the EXTI line 16 and one interrupt (both edges, the module reports the changes that match the
+  configured event to the `SupplyCallback`, from the interrupt or from `Pwr_Task`). The PVD configuration can be locked by the SBS module, the
+  read-back reports a write that did not take effect. `Pwr_Get_SupplyState` needs the monitor of the supply to be enabled.
+- **Backup domain.** `DBP` is cleared by the last `Pwr_Set_BackupAccessInactive` only when this module set it. The Rtc and Tamp modules take the
+  access through this module in their Init and release it in their Deinit.
+- **Deviations from the interface above.** The callback of the supervisors is `SupplyCallback` (it serves the PVD and the AVD). Added functions:
+  `Pwr_Get_RegulatorMode`, `Pwr_Set_WakeUpPinInactive`, `Pwr_Set_AvdActive`, `Pwr_Set_AvdInactive`, `Pwr_Set_BackupMonitor`,
+  `Pwr_Set_UsbSupplyInactive`. `Pwr_Set_Io2SupplyActive` returns `PWR_REQUEST_ERROR` (the STM32H5 has no validity bit for `VDDIO2`).
+- **Not implemented.** The analog switch booster (`BOOSTE` / `AVD_READY`), the UCPD Standby and dead battery bits (`PWR_UCPDR`), the OTG HS PHY
+  enable (`PWR_USBSCR.OTGHSEN`), the `CSLEEP` / `CSTOP` pins and the TrustZone / privilege configuration registers (`PWR_SECCFGR`,
+  `PWR_PRIVCFGR`): a write that the protection ignores is reported by the read-back.
 
 ---
 
@@ -303,6 +337,60 @@ target_link_libraries( User_Lib PRIVATE Pwr_Lib )
 1. Link `Pwr_Lib` to your CMake library.
 2. Include `Pwr_Port.h` in your project.
 3. Configure the module as needed for your hardware.
+
+---
+
+## STM32H7 implementation
+
+Branch `Dev/STM32H7`, library `Pwr_Lib`. The port of the STM32H5 module (the same `Pwr_Port.h`, the logic of `Pwr.c`
+unchanged; RM0433, RM0399, RM0455, RM0468, RM0477 chapter Power control). Status: implemented. The unit tests (116 cases)
+pass on STM32H723, H743, H755, H7A3, H7B3, H7B0, H7R3 and H7S7 (they also compile for STM32H7B0xxQ and for the Cortex-M4 of
+STM32H755). The integration tests (12 cases: initialization, regulator, voltage scales raised and restored, backup access,
+PVD, AVD, backup monitor, backup SRAM, SRAM shut-off, wake-up pin, interrupt priority) pass on NUCLEO-H755ZI-Q.
+
+### Not verified
+
+- NUCLEO-H7A3ZI-Q: the integration build of the board uses the device define of STM32H7A3 without the SMPS
+  (`STM32H7A3xx`, no `PWR_CR3_SMPSEN`), the board runs from the SMPS: the regulator cannot be read, `Pwr_Init` fails. The
+  SRAM shut-off of STM32H7A3 / H7B0 / H7B3 is verified by the unit tests only.
+- NUCLEO-H723ZG: not run yet (the board was busy with another integration run).
+- STM32H7R / STM32H7S are verified by the unit tests only (NUCLEO-H7S3L8 is not on the IT agent).
+- The entry to Stop and Standby mode and the wake-up are verified by the unit tests only (the target would not be reachable
+  for the framework).
+
+### Three PWR variants
+
+| Lines | Registers | Voltage scales | Stop | Standby |
+|---|---|---|---|---|
+| STM32H723 / H725 / H730 / H733 / H735, H742 / H743 / H745 / H747 / H750 / H753 / H755 / H757 | `PWR_CR1` / `CSR1` / `CR2` / `CR3`, `PWR_CPUCR` (`PWR_CPU2CR` of the Cortex-M4), `PWR_D3CR` | `VOS0` ... `VOS3` (H742 ... H757: `VOS1` ... `VOS3`, see below) | `SVOS3` / `SVOS4` / `SVOS5` with `LPDS` | `PDDS_D1` / `PDDS_D2` / `PDDS_D3` |
+| STM32H7A3 / H7B0 / H7B3 | as above, `PWR_SRDCR` instead of `PWR_D3CR`, SRAM shut-off bits in `PWR_CR1` | `VOS0` ... `VOS3` | as above | `PDDS_D1` / `PDDS_D3` (CD / SRD) |
+| STM32H7R3 / H7R7 / H7S3 / H7S7 | `PWR_CR1` / `SR1` / `CSR1` ... `CSR4` | `PWR_VOLTAGE_SCALE_0` / `1` = VOS high / low | `PWR_STOP_0` / `1` = SVOS high / low | `PWR_CSR3.PDDS` |
+
+- **Voltage scaling.** The field values of the line come from the LL driver, the scale is changed one scale at a time with
+  `ACTVOS` / `ACTVOSRDY` (and `VOSRDY` when the performance is raised). The wake-up from Stop resets the scale to the lowest
+  one (RM "Exiting Stop mode"), `Pwr_Set_StopEnter` restores the scale found at the entry. STM32H742 / H743 / H745 / H747 /
+  H750 / H753 / H755 / H757: the scale 0 is the overdrive of the scale 1 (`SYSCFG_PWRCR.ODEN`), which the Rcc module
+  controls; `PWR_VOLTAGE_SCALE_0` is not in the list there, the PWR reports the scale 1 while the overdrive is active, and
+  the overdrive has to be off before the entry to Stop mode (RM0433 / RM0399).
+- **Regulator.** The supply configuration (`PWR_CR3`, STM32H7R / STM32H7S `PWR_CSR2`) is written once after the power-on
+  reset; the Rcc module writes it at the start-up (board define `RCC_BOARD_PWR_SUPPLY`). `Pwr_Set_RegulatorMode` accepts the
+  LDO / SMPS in use and writes the bypass (once). The Rcc module also writes `VOS` and `DBP` until it is migrated: both
+  modules can be used.
+- **Low-power modes.** Stop clears the Standby bits of the domains of the core (on the dual-core lines the domain of the core
+  and D3, as the STM32Cube HAL), Standby sets them for all domains, on the dual-core lines in both CPU registers (the system
+  enters Standby when both cores allow it). The mode flags and `CSSF` are the ones of the core (`PWR_CPU2CR` on the
+  Cortex-M4). STM32H7 has no Shutdown mode.
+- **Wake-up pins** (CubeMX database, union of the packages): STM32H723 / H725 / H730 / H733 / H735 `WKUP1` (PA0), `WKUP2`
+  (PA2), `WKUP4` (PC13), `WKUP6` (PC1); STM32H7B0xxQ `WKUP2` / `WKUP4` / `WKUP6`; STM32H7R / STM32H7S `WKUP1` (PA0), `WKUP2`
+  (PA2), `WKUP3` (PC13), `WKUP4` (PC1); the other lines `WKUP1` ... `WKUP6` (PA0, PA2, PI8, PC13, PI11, PC1).
+- **Retention.** The backup SRAM (backup regulator `BREN` / `BRRDY`) and, on STM32H7A3 / H7B0 / H7B3, the shut-off of AXI
+  SRAM1 ... 3, AHB SRAM1 / 2, ITCM, GFXMMU and SRD SRAM in Stop mode. No I/O retention: `Pwr_Set_IoRetention` returns
+  `PWR_REQUEST_ERROR`.
+- **Supervision.** PVD (`PVD_IN` on PB7, STM32H7R / STM32H7S PB15) and AVD on the EXTI line 16, the interrupt is
+  `PVD_AVD` (`PVD_PVM` on STM32H7A3 / H7B0 / H7B3 and STM32H7R / STM32H7S). The PVD can be locked by `SYSCFG_CFGR.PVDL`.
+  `VDD33USB` monitor (`USB33DEN` / `USB33RDY`, the USB regulator is not changed). No `VDDIO2`: `Pwr_Set_Io2SupplyActive`
+  returns `PWR_REQUEST_ERROR`.
+- **Errata.** No PWR erratum in ES0392, ES0445, ES0478, ES0491 and ES0596.
 
 ---
 
